@@ -1,7 +1,15 @@
-import os
+import os, glob
 import streamlit as st, torch, numpy as np
 from PIL import Image
 from common import *
+
+if not os.path.exists("best_model.pt"):
+    parts = sorted(glob.glob("best_model.pt.part*"))
+    if parts:
+        with open("best_model.pt", "wb") as out:
+            for p in parts:
+                with open(p, "rb") as f:
+                    out.write(f.read())
 
 st.set_page_config(page_title="WBC Triage", page_icon="🩸")
 st.title("🩸 WBC Morphology Triage")
