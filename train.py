@@ -23,7 +23,7 @@ def label_of(p):
 
 def pid_of(p):
     n = os.path.basename(p)
-    m = re.match(r"(UID_H?\\d+)", n)
+    m = re.match(r"(UID_H?\d+)", n)
     return m.group(1) if m else n.split("_")[0]
 
 def collect(root):
