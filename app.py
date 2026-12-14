@@ -1,7 +1,19 @@
-import os, glob, shutil
-import streamlit as st, torch, numpy as np
+import logging
+import os
+import shutil
+
+import streamlit as st
+import torch
 from PIL import Image
-from common import *
+
+from common import CLASSES, GradCAM, get_tf, load_model, overlay, target_layer
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("wbc-triage")
+
+st.set_page_config(page_title="WBC Triage", page_icon="🩸")
+st.title("🩸 WBC Morphology Triage")
+st.caption("Upload ONE cropped white blood cell image. Output: Normal / Cancerous + Grad-CAM heat map.")
 
 MODEL_PATH = "best_model.pt"
 EXPECTED_MODEL_SIZE = 94_357_585
@@ -29,47 +41,78 @@ if not os.path.isfile(MODEL_PATH) or os.path.getsize(MODEL_PATH) != EXPECTED_MOD
             os.replace(temporary_path, MODEL_PATH)
             print(f"MODEL_JOIN_OK bytes={joined_size}", flush=True)
         except Exception as exc:
-            join_error = f"Could not reconstruct {MODEL_PATH}: {exc}"
+            join_error = f"Could not reconstruct {MODEL_PATH}: {type(exc).__name__}: {exc}"
+            logger.exception("Model shard reconstruction failed")
             if os.path.exists(temporary_path):
                 os.remove(temporary_path)
 else:
     print(f"MODEL_JOIN_SKIPPED existing model bytes={os.path.getsize(MODEL_PATH)}", flush=True)
 
-st.set_page_config(page_title="WBC Triage", page_icon="🩸")
-st.title("🩸 WBC Morphology Triage")
-st.caption("Upload ONE cropped white blood cell image. Output: Normal / Cancerous + Grad-CAM heat map.")
-
-f = st.file_uploader("Cropped WBC image", type=["jpg", "jpeg", "png", "bmp", "tif"])
 if not os.path.isfile(MODEL_PATH):
-    st.error("The trained model file best_model.pt has not been added to this repository yet.")
+    st.error("The trained model file best_model.pt is not available.")
     if join_error:
         st.error(join_error)
     st.stop()
 
+
 @st.cache_resource
 def load():
-    ck = torch.load(MODEL_PATH, map_location="cpu")
-    m = build_model(ck["arch"], False); m.load_state_dict(ck["state_dict"]); m.eval()
-    return m, ck["arch"], ck["threshold"]
+    model = load_model("best_model.pt")
+    print(f"MODEL_LOAD_OK arch={model.wbc_arch}", flush=True)
+    return model
+
 
 try:
-    model, arch, thr = load()
-    print(f"MODEL_LOAD_OK arch={arch}", flush=True)
-except Exception as e:
-    print(f"MODEL_LOAD_ERROR: {type(e).__name__}: {e}", flush=True)
-    st.error(f"best_model.pt failed to load: {e}"); st.stop()
+    model = load()
+    arch = model.wbc_arch
+    threshold = model.wbc_threshold
+except Exception as exc:
+    logger.exception("Model loading failed")
+    print(f"MODEL_LOAD_ERROR: {type(exc).__name__}: {exc}", flush=True)
+    st.error(f"best_model.pt failed to load: {type(exc).__name__}: {exc}")
+    st.stop()
 
-if f:
+uploaded = st.file_uploader(
+    "Cropped WBC image",
+    type=["jpg", "jpeg", "png", "bmp", "tif"],
+)
+
+if uploaded is not None:
     try:
-        img = Image.open(f).convert("RGB")
-        x = get_tf(False)(img).unsqueeze(0)
-        cam, p = GradCAM(model, target_layer(model, arch))(x, 1)
-        label = CLASSES[int(p[1] >= thr)]
-        c1, c2 = st.columns(2)
-        c1.image(img, caption="Input", use_container_width=True)
-        c2.image(overlay(img, cam), caption="Grad-CAM (red = most influential)", use_container_width=True)
-        (st.error if label == "Cancerous" else st.success)(f"**{label}**  |  P(cancer) = {p[1]:.1%}")
-        st.caption(f"Model: {arch} | decision threshold: {thr:.2f} (tuned for high sensitivity)")
-    except Exception as e:
-        st.error(f"Could not process this image: {e}")
-st.warning("Research prototype for triage support only. Not a diagnosis; a pathologist must confirm.")
+        with Image.open(uploaded) as opened:
+            image = opened.convert("RGB")
+        # Shrink the source image before creating tensors or running inference.
+        image.thumbnail((224, 224), Image.Resampling.LANCZOS)
+        tensor = get_tf(False)(image).unsqueeze(0)
+        cam, probabilities = GradCAM(model, target_layer(model, arch))(tensor, 1)
+
+        cancer_probability = float(probabilities[1])
+        label = CLASSES[int(cancer_probability >= threshold)]
+        left, right = st.columns(2)
+        left.image(image, caption="Input", use_container_width=True)
+        right.image(
+            overlay(image, cam),
+            caption="Grad-CAM (red = most influential)",
+            use_container_width=True,
+        )
+        (st.error if label == "Cancerous" else st.success)(
+            f"**{label}**  |  P(cancer) = {cancer_probability:.1%}"
+        )
+        st.caption(
+            f"Model: {arch} | decision threshold: {threshold:.2f} "
+            "(tuned for high sensitivity)"
+        )
+        print(
+            f"PREDICTION_OK label={label} confidence={cancer_probability:.6f} "
+            "heatmap=ok",
+            flush=True,
+        )
+    except Exception as exc:
+        logger.exception("Image prediction or Grad-CAM failed")
+        print(f"PREDICTION_ERROR: {type(exc).__name__}: {exc}", flush=True)
+        st.error(f"Could not process this image: {type(exc).__name__}: {exc}")
+
+st.warning(
+    "Research prototype for triage support only. Not a diagnosis; "
+    "a pathologist must confirm."
+)

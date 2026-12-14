@@ -1,7 +1,6 @@
 --extra-index-url https://download.pytorch.org/whl/cpu
 streamlit
-torch
-torchvision
+torch==2.6.0+cpu
+torchvision==0.21.0+cpu
 pillow
 numpy
-matplotlib
