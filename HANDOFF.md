@@ -16,3 +16,7 @@ C-NMC 2019 is the main dataset (ALL vs normal). Optional external evaluation: Ra
 
 ## Deployment
 requirements.txt selects CPU-only PyTorch wheels. runtime.txt pins Python 3.11.9. Render's free 512 MB tier may not have enough RAM to load a CNN; Hugging Face Spaces or Streamlit Community Cloud are alternatives.
+
+## Shift 2: 4-step wizard (app.py, quality.py)
+Step 1 case + CBC, Step 2 up to 5 images, Step 3 quality check (size, sharpness, shape; heuristic thresholds in quality.py), Step 4 per-image Normal/Cancerous + Grad-CAM and case summary.
+Model loads lazily on step 4. Not built: step 5 (ranked patterns, PDF), WBC type model, login/database.
