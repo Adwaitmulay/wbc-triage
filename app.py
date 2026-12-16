@@ -1,20 +1,47 @@
-import streamlit as st, torch, numpy as np
+import gc
+import numpy as np, streamlit as st, torch
 from PIL import Image
 import common, prep
 
+torch.set_num_threads(1)
 st.set_page_config(page_title="WBC Triage", page_icon="🩸", layout="wide")
 DISCLAIMER = ("Research prototype for triage support. Not a diagnosis. "
               "Trained on one leukemia type (ALL) only. Always confirm with a pathologist.")
 
 @st.cache_resource
 def load():
-    ck = torch.load("best_model.pt", map_location="cpu")
-    m = common.build_model(ck["arch"], False)
+    try:
+        ck = torch.load("best_model.pt", map_location="cpu", mmap=True)
+    except Exception:
+        ck = torch.load("best_model.pt", map_location="cpu")
+    arch, thr = ck["arch"], float(ck["threshold"])
+    m = common.build_model(arch, False)
     m.load_state_dict(ck["state_dict"]); m.eval()
-    return m, ck["arch"], float(ck["threshold"])
+    for p in m.parameters(): p.requires_grad_(False)
+    del ck; gc.collect()
+    return m, arch, thr
 
-model, arch, THR = load()
+model, ARCH, THR = load()
 tf = common.get_tf(False)
+
+def predict_with_cam(x):
+    """Same result as common.GradCAM (layer4 output, class 1) but low memory:
+    the heavy layers run without gradients; backward only goes through avgpool+fc."""
+    m = model
+    with torch.no_grad():
+        h = m.maxpool(m.relu(m.bn1(m.conv1(x))))
+        a = m.layer4(m.layer3(m.layer2(m.layer1(h))))
+    a = a.detach().requires_grad_(True)
+    with torch.enable_grad():
+        out = m.fc(torch.flatten(m.avgpool(a), 1))
+        out[:, 1].sum().backward()
+    w = a.grad.mean((2, 3), keepdim=True)
+    cam = torch.relu((w * a).sum(1, keepdim=True)).detach()
+    cam = torch.nn.functional.interpolate(cam, size=x.shape[-2:], mode="bilinear", align_corners=False)
+    cam = cam[0, 0].cpu().numpy()
+    cam = (cam - cam.min()) / (cam.max() - cam.min() + 1e-8)
+    p = torch.softmax(out.detach(), 1)[0].cpu().numpy()
+    return cam, float(p[1])
 
 st.title("🩸 WBC Triage: Normal or Cancerous")
 st.warning(DISCLAIMER)
@@ -30,19 +57,22 @@ if step == 1:
     st.write("Upload one cropped white blood cell image (jpg, png or bmp).")
     up = st.file_uploader("WBC image", type=["jpg", "jpeg", "png", "bmp"])
     if up:
-        st.session_state.raw = Image.open(up).convert("RGB")
-        st.image(st.session_state.raw, caption="Uploaded image", width=300)
+        try:
+            raw = Image.open(up).convert("RGB")
+            raw.thumbnail((1200, 1200))
+        except Exception:
+            st.error("Could not read this file. Please upload a valid jpg, png or bmp image of a cropped single WBC.")
+            st.stop()
+        st.image(raw, caption="Uploaded image", width=300)
         if st.button("Next"):
             try:
-                st.session_state.prep = prep.prepare(st.session_state.raw)
+                pre = prep.prepare(raw)
+                cam, p = predict_with_cam(tf(pre).unsqueeze(0))
             except Exception:
                 st.error("Could not process this image. Please upload a cropped single WBC")
                 st.stop()
-            x = tf(st.session_state.prep).unsqueeze(0)
-            cam_obj = common.GradCAM(model, common.target_layer(model, arch))
-            cam, p = cam_obj(x, 1)
-            st.session_state.cam, st.session_state.p = cam, float(p[1])
-            go(2)
+            st.session_state.update(raw=raw, prep=pre, cam=cam, p=p)
+            gc.collect(); go(2)
 elif step == 2:
     c1, c2 = st.columns(2)
     c1.image(st.session_state.raw, caption="Uploaded", use_container_width=True)
