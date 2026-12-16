@@ -46,6 +46,18 @@ def predict_with_cam(x):
 st.title("🩸 WBC Triage: Normal or Cancerous")
 st.warning(DISCLAIMER)
 
+with st.expander("Model performance (held-out test patients, C-NMC 2019)"):
+    st.markdown(
+        "| Metric | Value |\n|---|---|\n"
+        "| Sensitivity (cancers caught) | **96.4%** (798 of 828) |\n"
+        "| Accuracy | **82.9%** |\n"
+        "| Specificity (normals cleared) | 66.8% |\n"
+        "| AUC | 0.909 |\n"
+    )
+    st.caption("Fixed results from the test set, not a score for the uploaded image. "
+               "Test patients were never used in training. About 1 in 3 normal cells is flagged for review "
+               "because the threshold favours catching cancers. Cancer cells come from one leukemia type (ALL) only.")
+
 if "step" not in st.session_state: st.session_state.step = 1
 step = st.session_state.step
 st.progress(step / 4, text=f"Step {step} of 4: " + ["Upload", "Prepared image", "Result", "Heat map"][step - 1])
