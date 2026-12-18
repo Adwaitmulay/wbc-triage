@@ -46,13 +46,11 @@ def predict_with_cam(x):
 st.title("🩸 WBC Triage: Normal or Cancerous")
 st.warning(DISCLAIMER)
 
-with st.expander("Model performance (held-out test patients, C-NMC 2019)"):
+with st.expander("Model performance (unseen test data, threshold 0.40)"):
     st.markdown(
-        "| Metric | Value |\n|---|---|\n"
-        "| Sensitivity (cancers caught) | **96.4%** (798 of 828) |\n"
-        "| Accuracy | **82.9%** |\n"
-        "| Specificity (normals cleared) | 66.8% |\n"
-        "| AUC | 0.909 |\n"
+        "| Test set | Sensitivity | Specificity | AUC |\n|---|---|---|---|\n"
+        "| C-NMC, unseen patients | 93.2% | 42.0% | 0.79 |\n"
+        "| ALL-IDB2, other source (260 cells) | 90.8% | 76.9% | 0.93 |\n"
     )
 if "step" not in st.session_state: st.session_state.step = 1
 step = st.session_state.step
@@ -74,7 +72,7 @@ if step == 1:
         st.image(raw, caption="Uploaded image", width=300)
         if st.button("Next"):
             try:
-                pre = prep.prepare(raw)
+                pre = raw.convert("RGB").resize((224, 224))
                 cam, p = predict_with_cam(tf(pre).unsqueeze(0))
             except Exception:
                 st.error("Could not process this image. Please upload a cropped single WBC")
@@ -84,7 +82,7 @@ if step == 1:
 elif step == 2:
     c1, c2 = st.columns(2)
     c1.image(st.session_state.raw, caption="Uploaded", use_container_width=True)
-    c2.image(st.session_state.prep, caption="Prepared input (background removed, cell centred)", use_container_width=True)
+    c2.image(st.session_state.prep, caption="Input image (resized to 224x224)", use_container_width=True)
     a, b = st.columns(2)
     if a.button("Back"): go(1)
     if b.button("Next"): go(3)
@@ -98,7 +96,7 @@ elif step == 3:
     if b.button("Next"): go(4)
 else:
     c1, c2 = st.columns(2)
-    c1.image(st.session_state.prep, caption="Prepared input", use_container_width=True)
+    c1.image(st.session_state.prep, caption="Input image", use_container_width=True)
     c2.image(common.overlay(st.session_state.prep, st.session_state.cam), caption="Grad-CAM heat map", use_container_width=True)
     st.caption("Red areas influenced the model's decision most.")
     if st.button("Analyse another image"):
